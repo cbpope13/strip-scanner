@@ -1,0 +1,595 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>Open Strip Reader — 1D Lateral Flow Scanner</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --pass: #22c55e;
+      --warn: #f59e0b;
+      --fail: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 1rem;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.4;
+      max-width: 540px;
+      margin-inline: auto;
+    }
+    h1 { font-size: 1.25rem; margin: 0 0 0.25rem; }
+    .sub { color: var(--muted); font-size: 0.85rem; margin: 0 0 1rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.85rem;
+      margin-bottom: 0.85rem;
+    }
+    .stage {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 3 / 4;
+      background: #020617;
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 0.75rem;
+    }
+    video, img.preview {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    [hidden] { display: none !important; }
+    .roi-guide {
+      position: absolute;
+      left: 36%;
+      right: 36%;
+      top: 15%;
+      bottom: 15%;
+      border: 2px dashed var(--accent);
+      border-radius: 4px;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 4px;
+      font-size: 0.7rem;
+      font-weight: 700;
+      text-shadow: 0 1px 3px #000;
+    }
+    .roi-mid {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      border-top: 1px dotted rgba(56, 189, 248, 0.7);
+    }
+    .btn-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+    button, label.btn {
+      flex: 1 1 auto;
+      background: #0284c7;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 0.65rem 0.75rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+      text-align: center;
+      cursor: pointer;
+    }
+    button.secondary, label.btn.secondary {
+      background: #334155;
+      color: var(--text);
+    }
+    button.success {
+      background: #15803d;
+    }
+    input[type="file"] { display: none; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.6rem;
+    }
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    select, input[type="range"] {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem;
+      font-size: 0.85rem;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.5rem;
+      text-align: center;
+      margin-bottom: 0.75rem;
+    }
+    .metric {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.5rem 0.25rem;
+    }
+    .metric .label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+    .metric .val { font-size: 1.15rem; font-weight: 700; margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .badge.pass { background: rgba(34,197,94,0.2); color: var(--pass); }
+    .badge.fail { background: rgba(239,68,68,0.2); color: var(--fail); }
+    .badge.warn { background: rgba(245,158,11,0.2); color: var(--warn); }
+    canvas#profileCanvas {
+      width: 100%;
+      height: 150px;
+      background: #020617;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      display: block;
+    }
+    .log-list {
+      font-family: ui-monospace, monospace;
+      font-size: 0.75rem;
+      color: var(--muted);
+      max-height: 120px;
+      overflow-y: auto;
+      margin-top: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Open Strip Reader</h1>
+  <p class="sub">Local-only 1D peak-detection scanner for lateral flow assays. No photos ever leave your phone.</p>
+
+  <div class="card">
+    <div class="stage">
+      <video id="video" playsinline autoplay muted></video>
+      <img id="previewImg" class="preview" alt="" hidden />
+      <div class="roi-guide">
+        <span>C (Control)</span>
+        <div class="roi-mid"></div>
+        <span>T (Test)</span>
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button id="camBtn" type="button">Start Camera</button>
+      <button id="scanBtn" type="button" class="success">Analyze</button>
+      <label class="btn secondary" for="fileInput">Upload Photo</label>
+      <input id="fileInput" type="file" accept="image/*" />
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="grid">
+      <label class="field">
+        Assay Logic
+        <select id="assayMode">
+          <option value="competitive">Competitive (Aflatoxin / Dairy)</option>
+          <option value="sandwich">Standard / Sandwich</option>
+        </select>
+      </label>
+      <label class="field">
+        Line Color Channel
+        <select id="channelSelect">
+          <option value="a">Red / Pink (Colloidal Gold)</option>
+          <option value="b">Blue Latex</option>
+          <option value="lInv">Darkness (Any Color)</option>
+        </select>
+      </label>
+    </div>
+    <label class="field" style="margin-top:0.65rem;">
+      T/C Ratio Cutoff: <strong id="cutoffLabel" style="color:var(--text);">0.30</strong>
+      <input id="cutoffSlider" type="range" min="0.05" max="1.20" step="0.01" value="0.30" />
+    </label>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.6rem;">
+      <strong style="font-size:0.9rem;">Live Reading</strong>
+      <span id="statusBadge" class="badge warn">WAITING</span>
+    </div>
+
+    <div class="metrics">
+      <div class="metric">
+        <div class="label">Control (C)</div>
+        <div id="cVal" class="val">—</div>
+      </div>
+      <div class="metric">
+        <div class="label">Test (T)</div>
+        <div id="tVal" class="val">—</div>
+      </div>
+      <div class="metric">
+        <div class="label">T / C Ratio</div>
+        <div id="ratioVal" class="val" style="color:var(--accent);">—</div>
+      </div>
+    </div>
+
+    <canvas id="profileCanvas" width="460" height="150"></canvas>
+    <p id="hintText" class="sub" style="margin:0.5rem 0 0;">Align the strip window inside the dashed box: Control line in top half, Test line in bottom half.</p>
+  </div>
+
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <strong style="font-size:0.9rem;">Audit Log (<span id="logCount">0</span>)</strong>
+      <div style="display:flex;gap:0.4rem;">
+        <button id="exportCsvBtn" type="button" class="secondary" style="padding:0.4rem 0.65rem;font-size:0.8rem;">Export CSV</button>
+        <button id="clearLogBtn" type="button" class="secondary" style="padding:0.4rem 0.65rem;font-size:0.8rem;">Clear</button>
+      </div>
+    </div>
+    <div id="logList" class="log-list">No scans logged yet.</div>
+  </div>
+
+  <canvas id="workCanvas" hidden></canvas>
+
+  <script>
+    // =========================================================
+    // 1. PURE DETERMINISTIC CORE ENGINE (Zero Dependencies)
+    // =========================================================
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+    function srgbToLinear(c) {
+      const n = clamp(c / 255, 0, 1);
+      return n <= 0.04045 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+    }
+
+    function rgbToLab([r, g, b]) {
+      const rl = srgbToLinear(r);
+      const gl = srgbToLinear(g);
+      const bl = srgbToLinear(b);
+      const x = (rl * 0.4124564 + gl * 0.3575761 + bl * 0.1804375) / 0.95047;
+      const y = (rl * 0.2126729 + gl * 0.7151522 + bl * 0.072175) / 1.0;
+      const z = (rl * 0.0193339 + gl * 0.119192 + bl * 0.9503041) / 1.08883;
+      const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+      const fx = f(x), fy = f(y), fz = f(z);
+      return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+    }
+
+    // The ROI is sampled in the displayed (object-fit: cover) frame so the
+    // dashed guide box matches what is analyzed.
+    function coverCrop(srcW, srcH, dstAspect) {
+      const srcAspect = srcW / srcH;
+      if (srcAspect > dstAspect) {
+        const w = srcH * dstAspect;
+        return { sx: (srcW - w) / 2, sy: 0, sw: w, sh: srcH };
+      }
+      const h = srcW / dstAspect;
+      return { sx: 0, sy: (srcH - h) / 2, sw: srcW, sh: h };
+    }
+
+    function project1DProfile(image, roi, channel = 'a') {
+      const { width, height, data } = image;
+      const x0 = clamp(Math.floor(roi.x * width), 0, width - 1);
+      const x1 = clamp(Math.ceil((roi.x + roi.w) * width), x0 + 1, width);
+      const y0 = clamp(Math.floor(roi.y * height), 0, height - 1);
+      const y1 = clamp(Math.ceil((roi.y + roi.h) * height), y0 + 1, height);
+
+      const raw = [];
+      for (let y = y0; y < y1; y++) {
+        let rSum = 0, gSum = 0, bSum = 0, count = 0;
+        for (let x = x0; x < x1; x++) {
+          const i = (y * width + x) * 4;
+          rSum += data[i];
+          gSum += data[i + 1];
+          bSum += data[i + 2];
+          count++;
+        }
+        const rgb = [rSum / count, gSum / count, bSum / count];
+        const [L, a, b] = rgbToLab(rgb);
+        let val = a;
+        if (channel === 'b') val = -b;
+        if (channel === 'lInv') val = 100 - L;
+        raw.push(val);
+      }
+
+      // Light 5-tap moving average smoothing to suppress camera grain
+      const smoothed = raw.map((_, i) => {
+        let sum = 0, n = 0;
+        for (let k = -2; k <= 2; k++) {
+          const idx = i + k;
+          if (idx >= 0 && idx < raw.length) {
+            sum += raw[idx];
+            n++;
+          }
+        }
+        return sum / n;
+      });
+
+      // Local baseline subtraction using the 25th percentile (membrane white)
+      const sorted = [...smoothed].sort((a, b) => a - b);
+      const baseline = sorted[Math.floor(sorted.length * 0.25)] ?? 0;
+      return smoothed.map((v) => Math.max(0, v - baseline));
+    }
+
+    function findPeakInSlice(arr, startIdx, endIdx) {
+      let maxVal = -Infinity;
+      let maxIdx = startIdx;
+      for (let i = startIdx; i < endIdx; i++) {
+        if (arr[i] > maxVal) {
+          maxVal = arr[i];
+          maxIdx = i;
+        }
+      }
+      return { idx: maxIdx, value: Math.max(0, maxVal) };
+    }
+
+    function analyzeLateralFlow1D(image, config) {
+      const roi = { x: 0.36, y: 0.15, w: 0.28, h: 0.70 };
+      const profile = project1DProfile(image, roi, config.channel);
+      const mid = Math.floor(profile.length / 2);
+
+      const control = findPeakInSlice(profile, 0, mid);
+      const test = findPeakInSlice(profile, mid, profile.length);
+
+      const minControl = 4.0;
+      if (control.value < minControl) {
+        return {
+          status: 'INVALID',
+          reason: 'MISSING_CONTROL_LINE',
+          controlSignal: control.value,
+          testSignal: test.value,
+          tcRatio: 0,
+          controlIdx: control.idx,
+          testIdx: test.idx,
+          profile
+        };
+      }
+
+      const tcRatio = test.value / control.value;
+      const isCompetitive = config.assayMode === 'competitive';
+      // Competitive: high T/C = SAFE/NEG, low T/C = CONTAMINATED/POS
+      // Sandwich:    high T/C = POSITIVE, low T/C = NEGATIVE
+      const status = isCompetitive
+        ? (tcRatio >= config.cutoff ? 'SAFE_NEG' : 'POSITIVE_CONTAMINATED')
+        : (tcRatio >= config.cutoff ? 'POSITIVE' : 'NEGATIVE');
+
+      return {
+        status,
+        reason: null,
+        controlSignal: control.value,
+        testSignal: test.value,
+        tcRatio,
+        controlIdx: control.idx,
+        testIdx: test.idx,
+        profile
+      };
+    }
+
+    // =========================================================
+    // 2. BROWSER UI, GRAPHING & CSV EXPORT
+    // =========================================================
+    const video = document.getElementById('video');
+    const previewImg = document.getElementById('previewImg');
+    const workCanvas = document.getElementById('workCanvas');
+    const profileCanvas = document.getElementById('profileCanvas');
+    const assayModeEl = document.getElementById('assayMode');
+    const channelEl = document.getElementById('channelSelect');
+    const cutoffSlider = document.getElementById('cutoffSlider');
+    const cutoffLabel = document.getElementById('cutoffLabel');
+    const statusBadge = document.getElementById('statusBadge');
+    const cVal = document.getElementById('cVal');
+    const tVal = document.getElementById('tVal');
+    const ratioVal = document.getElementById('ratioVal');
+    const hintText = document.getElementById('hintText');
+    const logList = document.getElementById('logList');
+    const logCount = document.getElementById('logCount');
+
+    let sourceMode = 'camera';
+    let currentObjectUrl = null;
+    const auditLog = [];
+
+    cutoffSlider.addEventListener('input', () => {
+      cutoffLabel.textContent = Number(cutoffSlider.value).toFixed(2);
+    });
+
+    document.getElementById('camBtn').addEventListener('click', async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment' },
+          audio: false
+        });
+        if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
+        video.srcObject = stream;
+        video.hidden = false;
+        previewImg.hidden = true;
+        sourceMode = 'camera';
+      } catch (err) {
+        hintText.textContent = 'Camera unavailable—use "Upload Photo" instead.';
+      }
+    });
+
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = URL.createObjectURL(file);
+      previewImg.onload = () => {
+        previewImg.hidden = false;
+        video.hidden = true;
+        sourceMode = 'image';
+        runScan(previewImg, previewImg.naturalWidth, previewImg.naturalHeight);
+      };
+      previewImg.src = currentObjectUrl;
+      e.target.value = '';
+    });
+
+    document.getElementById('scanBtn').addEventListener('click', () => {
+      if (sourceMode === 'image' && previewImg.naturalWidth) {
+        runScan(previewImg, previewImg.naturalWidth, previewImg.naturalHeight);
+      } else if (sourceMode === 'camera' && video.videoWidth) {
+        runScan(video, video.videoWidth, video.videoHeight);
+      } else {
+        hintText.textContent = 'Start the camera or upload a strip photo first.';
+      }
+    });
+
+    function runScan(source, width, height) {
+      // Crop to the visible 3:4 stage, then downscale for snappy performance
+      const crop = coverCrop(width, height, 3 / 4);
+      const maxDim = 640;
+      const scale = Math.min(1, maxDim / Math.max(crop.sw, crop.sh));
+      const w = Math.max(1, Math.round(crop.sw * scale));
+      const h = Math.max(1, Math.round(crop.sh * scale));
+      workCanvas.width = w;
+      workCanvas.height = h;
+      const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(source, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h);
+      const imageData = ctx.getImageData(0, 0, w, h);
+
+      const cfg = {
+        assayMode: assayModeEl.value,
+        channel: channelEl.value,
+        cutoff: Number(cutoffSlider.value)
+      };
+
+      const res = analyzeLateralFlow1D(imageData, cfg);
+      renderResult(res, cfg);
+      recordLog(res, cfg);
+    }
+
+    function renderResult(res, cfg) {
+      cVal.textContent = res.controlSignal.toFixed(1);
+      tVal.textContent = res.testSignal.toFixed(1);
+      ratioVal.textContent = res.status === 'INVALID' ? '—' : res.tcRatio.toFixed(3);
+
+      statusBadge.className = 'badge';
+      if (res.status === 'INVALID') {
+        statusBadge.classList.add('warn');
+        statusBadge.textContent = 'INVALID (NO C-LINE)';
+        hintText.textContent = 'Control line peak was too weak. Check lighting, glare, or alignment.';
+      } else if (res.status === 'SAFE_NEG' || res.status === 'NEGATIVE') {
+        statusBadge.classList.add('pass');
+        statusBadge.textContent = cfg.assayMode === 'competitive' ? 'SAFE / NEGATIVE' : 'NEGATIVE';
+        hintText.textContent = 'Peak ratio logged locally.';
+      } else {
+        statusBadge.classList.add('fail');
+        statusBadge.textContent = cfg.assayMode === 'competitive' ? 'POSITIVE / FAIL' : 'POSITIVE';
+        hintText.textContent = cfg.assayMode === 'competitive'
+          ? 'T/C ratio fell below cutoff.'
+          : 'T/C ratio reached cutoff.';
+      }
+
+      drawProfile(res);
+    }
+
+    function drawProfile(res) {
+      const ctx = profileCanvas.getContext('2d');
+      const W = profileCanvas.width;
+      const H = profileCanvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      const arr = res.profile;
+      if (arr.length < 2) return;
+      const maxVal = arr.reduce((m, v) => Math.max(m, v), 10);
+
+      // Center divider (C vs T half)
+      ctx.strokeStyle = 'rgba(148,163,184,0.35)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(W / 2, 0);
+      ctx.lineTo(W / 2, H);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 1D intensity curve
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = (i / (arr.length - 1)) * W;
+        const y = H - 14 - (v / maxVal) * (H - 28);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+
+      // Peak markers
+      const drawDot = (idx, val, color, label) => {
+        const x = (idx / (arr.length - 1)) * W;
+        const y = H - 14 - (val / maxVal) * (H - 28);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = 'bold 11px system-ui';
+        ctx.fillText(label, clamp(x - 10, 4, W - 26), Math.max(12, y - 8));
+      };
+      drawDot(res.controlIdx, res.controlSignal, '#22c55e', 'C');
+      drawDot(res.testIdx, res.testSignal, '#f59e0b', 'T');
+    }
+
+    function recordLog(res, cfg) {
+      const entry = {
+        timestamp: new Date().toISOString(),
+        mode: cfg.assayMode,
+        channel: cfg.channel,
+        cutoff: cfg.cutoff.toFixed(2),
+        controlSignal: res.controlSignal.toFixed(2),
+        testSignal: res.testSignal.toFixed(2),
+        tcRatio: res.tcRatio.toFixed(3),
+        status: res.status
+      };
+      auditLog.unshift(entry);
+      logCount.textContent = String(auditLog.length);
+      logList.textContent = '';
+      auditLog.slice(0, 8).forEach((r) => {
+        const div = document.createElement('div');
+        div.textContent = `${r.timestamp.slice(11, 19)} | T/C=${r.tcRatio} | ${r.status}`;
+        logList.appendChild(div);
+      });
+    }
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      if (!auditLog.length) return;
+      const headers = Object.keys(auditLog[0]).join(',');
+      const rows = auditLog.map((r) => Object.values(r).join(',')).join('\n');
+      const blob = new Blob([`${headers}\n${rows}`], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `strip-audit-log-${Date.now()}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    document.getElementById('clearLogBtn').addEventListener('click', () => {
+      auditLog.length = 0;
+      logCount.textContent = '0';
+      logList.textContent = 'No scans logged yet.';
+    });
+  </script>
+</body>
+</html>
